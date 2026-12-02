@@ -10,6 +10,9 @@ export type Status =
   | "inserted"
   | "skipped";
 export type Filter = "all" | "back" | "attention";
+export type CardSort = "slots" | "name" | "dpi-asc" | "quantity";
+export type GridDensity = "compact" | "comfortable" | "large";
+export type StockCode = "S27" | "S30" | "S33" | "M31" | "P10";
 
 export type Card = {
   face: Face;
@@ -53,6 +56,7 @@ export const statusLabels: Record<Status, string> = {
 
 export const cardKey = (card: Pick<Card, "face" | "drive_id" | "source">) =>
   `${card.face}:${card.source === "LocalFile" ? "local:" : ""}${card.drive_id}`;
+
 export const needsAttention = (card: Card) =>
   (card.source === "LocalFile" && !card.local_approved) ||
   card.status === "download-failed" ||
@@ -66,6 +70,22 @@ export function displayName(
   const name = card.name.replace(/\.(png|jpe?g|webp)$/i, "");
   const idSuffix = ` (${card.drive_id})`;
   return name.endsWith(idSuffix) ? name.slice(0, -idSuffix.length) : name;
+}
+
+export function extractStockCode(stock: string): StockCode {
+  const match = stock.match(/S27|S30|S33|M31|P10/);
+  return (match?.[0] as StockCode | undefined) ?? "S30";
+}
+
+export function dpiQuality(
+  dpi: number | null | undefined,
+): "high" | "standard" | "low" | "unknown" {
+  if (dpi === null || dpi === undefined || !Number.isFinite(dpi) || dpi <= 0) {
+    return "unknown";
+  }
+  if (dpi >= 800) return "high";
+  if (dpi >= 600) return "standard";
+  return "low";
 }
 
 export function filterCards(
@@ -82,6 +102,27 @@ export function filterCards(
           : card.face === filter)) &&
       (!search || card.name.toLocaleLowerCase().includes(search)),
   );
+}
+
+export function sortCards(cards: Card[], sort: CardSort): Card[] {
+  if (sort === "slots") return cards;
+  const copy = [...cards];
+  if (sort === "name") {
+    return copy.sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  }
+  if (sort === "quantity") {
+    return copy.sort(
+      (a, b) =>
+        b.slots.length - a.slots.length ||
+        displayName(a).localeCompare(displayName(b)),
+    );
+  }
+  // dpi-asc: lowest known DPI first to highlight potential print-quality issues.
+  return copy.sort((a, b) => {
+    const aDpi = a.dpi && a.dpi > 0 ? a.dpi : Number.POSITIVE_INFINITY;
+    const bDpi = b.dpi && b.dpi > 0 ? b.dpi : Number.POSITIVE_INFINITY;
+    return aDpi - bDpi || displayName(a).localeCompare(displayName(b));
+  });
 }
 
 export function autofillRecovery(phase: string, error: string): string {
@@ -116,7 +157,9 @@ export function patchCards(
   source?: Card["source"],
 ): Card[] {
   return cards.map((card) =>
-    card.drive_id === driveId && (!face || card.face === face) && (!source || (card.source ?? "GoogleDrive") === source)
+    card.drive_id === driveId &&
+    (!face || card.face === face) &&
+    (!source || (card.source ?? "GoogleDrive") === source)
       ? { ...card, ...change }
       : card,
   );
@@ -152,6 +195,7 @@ export function placementCounts(cards: Card[], face?: Face) {
     attention: relevant.filter(needsAttention).length,
   };
 }
+
 export type DeckDraft = {
   version: 1;
   text: string;

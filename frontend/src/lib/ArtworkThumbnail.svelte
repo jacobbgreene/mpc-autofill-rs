@@ -14,6 +14,7 @@
   export let driveId: string;
   export let label: string;
   export let retry = 0;
+
   const dispatch = createEventDispatcher<{ error: string; loaded: void }>();
   let container: HTMLSpanElement;
   let visible = false;
@@ -22,11 +23,13 @@
   let loading = false;
   let generation = 0;
   let requestedId = "";
+
   $: if (visible) void load(driveId, retry);
   onMount(() => observePreview(container, () => (visible = true)));
   onDestroy(() => {
     generation++;
   });
+
   async function load(id: string, attempt: number) {
     if (requestedId === id && !error) return;
     requestedId = id;
@@ -41,6 +44,7 @@
       if (token === generation) fail(String(e));
     }
   }
+
   function fail(reason: string) {
     loading = false;
     error = reason;
@@ -55,7 +59,8 @@
   title={error || undefined}
 >
   {#if src && !error}
-    {#key src}<img
+    {#key src}
+      <img
         {src}
         alt={label}
         decoding="async"
@@ -67,10 +72,27 @@
           fail(
             "The cached preview could not be displayed. Try loading it again.",
           )}
-      />{/key}
-  {:else}<span class="artwork-placeholder"
-      ><Icon name="image" size={28} /><span
-        >{error ? "Couldn’t load card artwork" : "Loading card artwork…"}</span
-      ></span
-    >{/if}
+      />
+    {/key}
+  {:else}
+    <span class="artwork-placeholder art-placeholder">
+      <Icon name="image" size={24} />
+      <span>{error ? "Couldn’t load card artwork" : "Loading card artwork…"}</span>
+    </span>
+  {/if}
 </span>
+
+<style>
+  .artwork-preview-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .artwork-preview-image > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+</style>

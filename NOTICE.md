@@ -45,6 +45,9 @@ Copyright (C) 2026 jacobbgreene and contributors, for the Rust/Tauri modificatio
   the previous AGPL metadata with `GPL-3.0-only` to match upstream, and added
   source archives and notices to the release workflow. Historical tags and
   already-built installers retain their original contents and metadata.
+- 2026-12-01: redesigned the desktop interface with a modular design system,
+  unified Home Hub, full-view Decklist Studio, inline Print Settings dialog,
+  upgraded Card Inspector and Artwork Gallery, and visual theme swatch picker.
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License version 3 as published by the Free

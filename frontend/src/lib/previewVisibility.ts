@@ -6,11 +6,12 @@ type Watcher = {
 const watchers = new Map<Element | null, Watcher>();
 
 // Share one observer per scrolling surface. Observing the window instead of a
-// dialog's scroll container clips its load-ahead margin at the dialog boundary.
+// scrollable pane or dialog body clips its load-ahead margin at the container boundary.
 export function observePreview(node: Element, ready: () => void) {
   const body = node.closest(".editor-body");
   // A nested card preview is in the top layer, outside its parent's scroll area.
-  const root = body?.closest("dialog") === node.closest("dialog") ? body : null;
+  const root =
+    body?.closest("dialog") === node.closest("dialog") ? body : null;
   let watcher = watchers.get(root);
   if (!watcher) {
     const callbacks = new Map<Element, () => void>();

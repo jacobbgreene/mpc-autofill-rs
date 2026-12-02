@@ -83,6 +83,14 @@ async function launch(page) {
           window.__test.order = structuredClone(window.__test.localReviewResult ?? window.__test.order);
           return window.__test.order;
         }
+        if (command === "list_saved_decks")
+          return (
+            window.__test.savedDecks ?? {
+              decks: [],
+              folder: "C:/fixtures/Decks",
+              warning: null,
+            }
+          );
         if (command === "load_order")
           return (
             window.__test.order ?? {
@@ -271,6 +279,11 @@ async function paste(page, text = "1 Island\n1 Typo", expectedCards = text.inclu
 }
 const tile = (page, name) =>
   page.getByRole("article", { name: `${name} front artwork`, exact: true });
+
+async function selectTheme(page, value) {
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  await page.locator(`[role="option"][data-theme-value="${value}"]`).click();
+}
 
 async function openSavedDeck(page) {
   await page.evaluate(() => {
@@ -531,9 +544,9 @@ test("thumbnail events from an old session cannot cross a queued order replaceme
     window.__test.oldFrameWasQueued = frames.size > 0;
     window.__test.path = "C:/fixtures/epoch-two.xml";
     window.__test.order = { ...structuredClone(window.__test.order), name: "Epoch two", path: window.__test.path, session_id: 2 };
-    document.querySelector(".more-actions").open = true;
-    [...document.querySelectorAll(".more-actions button")].find(button => button.textContent.trim() === "Open order").click();
   });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Open order", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Epoch two", exact: true })).toBeVisible();
   await page.evaluate(async () => {
     await window.__test.emit("thumb-ready", { drive_id: "same-image", source: "GoogleDrive", session_id: 1, path: "old-after-load.jpg" });
@@ -576,9 +589,7 @@ test("saved artwork is complete in Edit list without a lookup or discard warning
     ),
   ).toEqual([]);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Edit your decklist" }),
-  ).toHaveCount(0);
+  await expect(page.locator(".studio-workspace")).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       window.__test.calls.filter((c) => c.command === "plugin:dialog|message"),
@@ -746,9 +757,7 @@ for (const theme of ["light", "dark", "green"])
   }, testInfo) => {
     await page.setViewportSize({ width: 720, height: 560 });
     await launch(page);
-    await page
-      .getByRole("combobox", { name: "Appearance" })
-      .selectOption(theme);
+    await selectTheme(page, theme);
     await openSavedDeck(page);
     await expect(page.locator(".library-heading")).toContainText(
       "5 cards · 3 artwork images",
@@ -1364,8 +1373,8 @@ test("editing and replacing a saved deck use the same synchronized workspace", a
           .text,
     ),
   ).toBe("2 Mountain");
-  await page.locator(".more-actions > summary").click();
-  await page.getByRole("button", { name: "Replace deck", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Replace deck", exact: true }).click();
   await expect(page.getByLabel("Decklist", { exact: true })).toHaveValue("");
   await page.getByLabel("Decklist", { exact: true }).fill("1 Typo");
   await expect(
@@ -1427,20 +1436,24 @@ test("appearance defaults to Light independently of device settings and migrates
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await launch(page);
-  const picker = page.getByRole("combobox", { name: "Appearance" });
-  await expect(picker.locator("option")).toHaveText([
+  const picker = page.getByRole("button", { name: "Appearance", exact: true });
+  await picker.click();
+  await expect(page.getByRole("option")).toHaveText([
     "Light (Default)",
-    "Dark",
     "Blue",
-    "Green",
     "Purple",
     "Pink",
     "Orange",
     "Teal",
     "Sand",
+    "Dark",
+    "Green",
     "Midnight",
   ]);
-  await expect(picker).toHaveValue("light");
+  await expect(
+    page.locator('[role="option"][data-theme-value="light"]'),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   for (const previous of ["system", "unknown-theme"]) {
     await page.evaluate(
@@ -1448,12 +1461,10 @@ test("appearance defaults to Light independently of device settings and migrates
       previous,
     );
     await page.reload();
-    await expect(picker).toHaveValue("light");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   }
   await page.evaluate(() => localStorage.setItem("mpc-autofill-theme", "zero"));
   await page.reload();
-  await expect(picker).toHaveValue("green");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "green");
 });
 
@@ -1461,11 +1472,9 @@ test("each appearance persists across reloads and ignores device theme changes",
   page,
 }, testInfo) => {
   const errors = await launch(page);
-  const picker = page.getByRole("combobox", { name: "Appearance" });
   for (const theme of ["dark", "light", "blue", "purple", "pink", "orange", "teal", "sand", "midnight", "green"]) {
-    await picker.selectOption(theme);
+    await selectTheme(page, theme);
     await page.reload();
-    await expect(picker).toHaveValue(theme);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.emulateMedia({ colorScheme: "dark" });
     await page.emulateMedia({ colorScheme: "light" });
@@ -1540,9 +1549,8 @@ test("appearance can still change when preference storage is unavailable", async
     };
   });
   const errors = await launch(page);
-  const picker = page.getByRole("combobox", { name: "Appearance" });
-  await expect(picker).toHaveValue("light");
-  await picker.selectOption("green");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await selectTheme(page, "green");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "green");
   expect(errors).toEqual([]);
 });
@@ -1558,9 +1566,7 @@ for (const [width, height] of [
     }, testInfo) => {
       await page.setViewportSize({ width, height });
       await launch(page);
-      await page
-        .getByRole("combobox", { name: "Appearance" })
-        .selectOption(theme);
+      await selectTheme(page, theme);
       await paste(page);
       await expect(
         tile(page, "Typo").getByText("Card not found", { exact: true }),
@@ -1608,3 +1614,135 @@ for (const [width, height] of [
       await page.screenshot({ path: testInfo.outputPath("workspace.png") });
     });
   }
+
+test("unified home hub lists saved decks directly with search and draft filtering", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.__testSavedInit = {
+      folder: "C:/fixtures/Decks",
+      warning: null,
+      decks: [
+        {
+          path: "C:/fixtures/Decks/Classic spells.xml",
+          name: "Classic spells",
+          quantity: 24,
+          stock: "(S33) Superior Smooth",
+          foil: true,
+          modified: 1_730_000_000_000,
+          preview_id: "saved-island",
+          draft: false,
+        },
+        {
+          path: "C:/fixtures/Decks/Work in progress.xml",
+          name: "Work in progress",
+          quantity: 12,
+          stock: "(S30) Standard Smooth",
+          foil: false,
+          modified: 1_729_000_000_000,
+          preview_id: null,
+          draft: true,
+        },
+      ],
+    };
+  });
+  const errors = await launch(page);
+  await page.evaluate(() => {
+    window.__test.savedDecks = window.__testSavedInit;
+  });
+  await page.getByRole("button", { name: "Refresh saved decks" }).click();
+  await expect(
+    page.getByRole("button", { name: /Open Classic spells, 24 cards/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Open Work in progress, saved draft/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Drafts (1)", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /Open Classic spells/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Open Work in progress/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "All (2)", exact: true }).click();
+  await page.getByLabel("Search saved decks").fill("Classic");
+  await expect(
+    page.getByRole("button", { name: /Open Classic spells/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Open Work in progress/ }),
+  ).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("quick print settings dialog updates deck specs without opening the full text editor", async ({
+  page,
+}) => {
+  const errors = await launch(page);
+  await openSavedDeck(page);
+  await page.getByRole("button", { name: "Edit print settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Print settings" });
+  await expect(dialog).toBeVisible();
+  await expect(page.locator(".studio-workspace")).toHaveCount(0);
+  await dialog.getByLabel("Cardstock", { exact: true }).selectOption("P10");
+  await expect(dialog.getByLabel("Foil finish", { exact: true })).toBeDisabled();
+  await dialog.getByLabel("Cardstock", { exact: true }).selectOption("S33");
+  await dialog.getByLabel("Foil finish", { exact: true }).check();
+  await dialog.getByRole("button", { name: "Apply changes", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".order-save-state")).toHaveText(/Unsaved changes/);
+  expect(errors).toEqual([]);
+});
+
+test("card inspector supports arrow navigation and card grid supports sorting and density", async ({
+  page,
+}) => {
+  const errors = await launch(page);
+  await page.evaluate(() => {
+    window.__test.dpiValues = {
+      "saved-island": 1200,
+      "saved-mountain": 550,
+      "saved-back": 800,
+    };
+  });
+  await openSavedDeck(page);
+  await page.getByLabel("Sort cards").selectOption("dpi-asc");
+  await expect(page.locator(".card-tile .card-name").first()).toHaveText(
+    "Mountain",
+  );
+  await page.getByRole("button", { name: "Large card grid", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Large card grid", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".card-tile").first().click();
+  const inspector = page.getByRole("dialog");
+  await expect(inspector.getByRole("heading", { name: "Mountain" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(inspector.getByRole("heading", { name: "Common back" })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(inspector.getByRole("heading", { name: "Mountain" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(inspector).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("artwork gallery supports candidate quick zoom without closing the gallery", async ({
+  page,
+}) => {
+  const errors = await launch(page);
+  await paste(page, "1 Island");
+  await tile(page, "Island")
+    .getByRole("button", { name: "Choose different artwork" })
+    .click();
+  const gallery = page.getByRole("dialog", { name: "Island", exact: true });
+  await expect(gallery).toBeVisible();
+  await gallery
+    .getByRole("button", { name: "Inspect option 1", exact: true })
+    .click();
+  const zoom = page.getByRole("dialog", { name: "Island art 0", exact: true });
+  await expect(zoom).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(zoom).toHaveCount(0);
+  await expect(gallery).toBeVisible();
+  expect(errors).toEqual([]);
+});

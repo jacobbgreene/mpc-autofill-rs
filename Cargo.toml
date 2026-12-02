@@ -4,7 +4,7 @@ members = ["crates/core", "crates/automation", "src-tauri"]
 exclude = ["vendor/glib"]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 

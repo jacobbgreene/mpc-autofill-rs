@@ -29,7 +29,7 @@ Click either thumbnail to view it at full size.
 
 Download the package for your computer from
 [GitHub Releases](https://github.com/jacobbgreene/mpc-autofill-rs/releases).
-The current preview is [v0.1.6](https://github.com/jacobbgreene/mpc-autofill-rs/releases/tag/v0.1.6).
+The current preview is [v0.2.0](https://github.com/jacobbgreene/mpc-autofill-rs/releases/tag/v0.2.0).
 The packaged builds target 64-bit Intel/AMD computers:
 
 - **Windows 10/11:** run the `-setup.exe` installer. It installs WebView2 if

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0
+
+- Redesigned the desktop interface around a modular design system
+  (`frontend/src/styles/`) and a sticky application header with a consolidated
+  action menu.
+- Unified the start screen into a **Home Hub** pairing quick-start import,
+  paste, open, and drag-and-drop actions directly with **Saved decks**.
+- Upgraded the order workspace with card sorting (deck order, name, lowest DPI,
+  and quantity), persistent grid density options (compact, comfortable, large),
+  DPI quality indicators, and a pinned common card-back summary beside
+  **Start autofill**.
+- Added a dedicated **Print settings** dialog for updating deck name, cardstock,
+  and finish inline from the order header, plus a **Draft review** view for
+  inspecting and resuming unfinished XML decks.
+- Upgraded the **Card inspector** with Left/Right keyboard navigation, position
+  indicators, and DPI quality display, alongside a refreshed **Decklist Studio**
+  and **Artwork Gallery**.
+- Replaced the appearance dropdown with a keyboard-accessible visual theme
+  swatch picker grouped into light and dark appearances.
+
 ## 0.1.6
 
 - Reconcile the v0.1.1–v0.1.2 release branch with v0.1.3–v0.1.5. The latter

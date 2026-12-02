@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   patchCards,
   filterCards,
+  sortCards,
+  dpiQuality,
+  extractStockCode,
   placementCounts,
   artworkQuery,
   cardKey,
@@ -103,4 +106,43 @@ test("artwork search uses the original card query and browses common backs", () 
     ),
     "Insectile Aberration",
   );
+});
+
+test("sortCards supports deck order, alphabetical name, lowest DPI, and quantity", () => {
+  const cards = [
+    card("front", "pending", { name: "Sol Ring", drive_id: "a", dpi: 1200, slots: [0] }),
+    card("front", "pending", { name: "Counterspell", drive_id: "b", dpi: 500, slots: [1, 2, 3, 4] }),
+    card("front", "pending", { name: "Birds of Paradise", drive_id: "c", dpi: null, slots: [5, 6] }),
+  ];
+  assert.deepEqual(
+    sortCards(cards, "slots").map((c) => c.name),
+    ["Sol Ring", "Counterspell", "Birds of Paradise"],
+  );
+  assert.deepEqual(
+    sortCards(cards, "name").map((c) => c.name),
+    ["Birds of Paradise", "Counterspell", "Sol Ring"],
+  );
+  assert.deepEqual(
+    sortCards(cards, "dpi-asc").map((c) => c.name),
+    ["Counterspell", "Sol Ring", "Birds of Paradise"],
+  );
+  assert.deepEqual(
+    sortCards(cards, "quantity").map((c) => c.name),
+    ["Counterspell", "Birds of Paradise", "Sol Ring"],
+  );
+});
+
+test("dpiQuality and extractStockCode classify print metadata cleanly", () => {
+  assert.equal(dpiQuality(1200), "high");
+  assert.equal(dpiQuality(800), "high");
+  assert.equal(dpiQuality(600), "standard");
+  assert.equal(dpiQuality(450), "low");
+  assert.equal(dpiQuality(0), "unknown");
+  assert.equal(dpiQuality(null), "unknown");
+  assert.equal(dpiQuality(undefined), "unknown");
+
+  assert.equal(extractStockCode("(S33) Superior Smooth"), "S33");
+  assert.equal(extractStockCode("(P10) Plastic"), "P10");
+  assert.equal(extractStockCode("M31"), "M31");
+  assert.equal(extractStockCode("Unknown stock"), "S30");
 });

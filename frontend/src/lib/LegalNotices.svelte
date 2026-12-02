@@ -4,39 +4,52 @@
   import Icon from "./Icon.svelte";
 
   let dialog: HTMLDialogElement;
+
+  export function open() {
+    if (dialog && !dialog.open) dialog.showModal();
+  }
 </script>
 
-<footer class="legal-footer">
-  <button class="text-button" on:click={() => dialog.showModal()}>
-    About &amp; licenses
-  </button>
-</footer>
-
-<dialog class="editor-dialog legal-dialog" bind:this={dialog} aria-labelledby="legal-title">
-  <header class="editor-header">
+<dialog
+  class="studio-dialog legal-dialog"
+  bind:this={dialog}
+  aria-labelledby="legal-title"
+>
+  <header class="dialog-header">
     <div>
-      <p class="eyebrow">ABOUT THIS APPLICATION</p>
+      <p class="eyebrow">About this application</p>
       <h2 id="legal-title">MPC Autofill (Rust)</h2>
     </div>
-    <button class="icon-button" aria-label="Close about and licenses" on:click={() => dialog.close()}>
+    <button
+      type="button"
+      class="btn-icon"
+      aria-label="Close about and licenses"
+      on:click={() => dialog.close()}
+    >
       <Icon name="close" />
     </button>
   </header>
-  <div class="editor-body">
+
+  <div class="dialog-body legal-body">
     <p>
       An unofficial Rust/Tauri adaptation of MPC Autofill by chilli-axe and
       contributors, maintained separately from the upstream project.
     </p>
-    <p>Rust/Tauri modifications copyright © 2026 jacobbgreene and contributors.</p>
+    <p>
+      Rust/Tauri modifications copyright © 2026 jacobbgreene and contributors.
+    </p>
     <p>
       You may redistribute and modify this software under the GNU General Public
       License version 3 only (GPL-3.0-only). It comes without any warranty,
       including merchantability or fitness for a particular purpose.
     </p>
-    <p>Source repository: <code>https://github.com/jacobbgreene/mpc-autofill-rs</code></p>
     <p>
-      If you received an installer without repository access, obtain its matching
-      source archive from the person who supplied it.
+      Source repository:
+      <code>https://github.com/jacobbgreene/mpc-autofill-rs</code>
+    </p>
+    <p>
+      If you received an installer without repository access, obtain its
+      matching source archive from the person who supplied it.
     </p>
     <details>
       <summary>Attribution and modification notices</summary>
@@ -47,41 +60,57 @@
       <pre>{license}</pre>
     </details>
   </div>
-  <footer class="editor-footer">
-    <button class="button secondary" on:click={() => dialog.close()}>Close</button>
+
+  <footer class="dialog-footer">
+    <button
+      type="button"
+      class="btn btn-secondary"
+      on:click={() => dialog.close()}>Close</button
+    >
   </footer>
 </dialog>
 
 <style>
-  .legal-footer {
-    padding: 16px 36px 24px;
-    text-align: center;
-  }
   .legal-dialog {
-    width: min(720px, calc(100vw - 40px));
+    width: min(720px, calc(100vw - 32px));
   }
-  .editor-body {
+
+  .legal-body {
     line-height: 1.6;
+    font-size: var(--text-base);
   }
-  .editor-body p + p {
-    margin-top: 12px;
+
+  .legal-body p + p {
+    margin-top: 10px;
   }
+
   details {
-    margin-top: 18px;
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    padding: 10px 12px;
   }
+
   summary {
-    cursor: pointer;
     font-weight: 600;
+    font-size: var(--text-sm);
   }
-  pre, code {
+
+  pre,
+  code {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
+
   pre {
-    padding: 14px;
+    margin: 10px 0 0;
+    padding: 12px;
     border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: var(--radius-xs);
+    background: var(--panel);
+    max-height: 280px;
+    overflow: auto;
   }
 </style>

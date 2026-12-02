@@ -6,39 +6,49 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { open, save, confirm } from "@tauri-apps/plugin-dialog";
   import Icon from "./lib/Icon.svelte";
+  import AppHeader from "./lib/AppHeader.svelte";
+  import HomeHub from "./lib/HomeHub.svelte";
+  import OrderView from "./lib/OrderView.svelte";
+  import DraftReview from "./lib/DraftReview.svelte";
   import LocalImages from "./lib/LocalImages.svelte";
-  import CardTile from "./lib/CardTile.svelte";
   import CardPreview from "./lib/CardPreview.svelte";
-  import ProgressPanel from "./lib/ProgressPanel.svelte";
   import DeckEditor from "./lib/DeckEditor.svelte";
-  import ThemePicker from "./lib/ThemePicker.svelte";
-  import SavedDecks from "./lib/SavedDecks.svelte";
   import LegalNotices from "./lib/LegalNotices.svelte";
   import ChangeArtwork from "./lib/ChangeArtwork.svelte";
+  import PrintSettingsDialog from "./lib/PrintSettingsDialog.svelte";
   import { createCloseController } from "./lib/closing";
-  import {
-    cachedArtworkDpi,
-    rememberArtworkDpi,
-    dpiLabel,
-  } from "./lib/artwork";
+  import { cachedArtworkDpi, rememberArtworkDpi } from "./lib/artwork";
   import {
     cardKey,
-    displayName,
     filterCards,
-    needsAttention,
     patchCards,
-    statusLabels,
+    sortCards,
     type Card,
+    type CardSort,
     type Face,
     type Filter,
+    type GridDensity,
     type OrderSummary,
     type Status,
   } from "./lib/order";
 
+  const densityStorageKey = "mpc-autofill-grid-density";
+  function readDensity(): GridDensity {
+    try {
+      const value = localStorage.getItem(densityStorageKey);
+      if (value === "compact" || value === "comfortable" || value === "large") {
+        return value;
+      }
+    } catch {
+      /* Storage may be unavailable in restricted contexts. */
+    }
+    return "comfortable";
+  }
+
   let summary: OrderSummary | null = null;
   let reviewLocal = false;
   let localBusy = false;
-  let homePage: "welcome" | "saved" = "welcome";
+  let editingPrintSettings = false;
   let cards: Card[] = [];
   let phase = "";
   let busy = false;
@@ -53,22 +63,27 @@
   let dragging = false;
   let query = "";
   let filter: Filter = "all";
+  let sort: CardSort = "slots";
+  let density: GridDensity = readDensity();
   let selectedKey: string | null = null;
   let artworkCard: Card | null = null;
   let artworkApplying = false;
-  let failedBackThumb: string | null = null;
   let downloadCompleted = 0;
   let downloadFailures = 0;
-  let searchInput: HTMLInputElement;
+  let searchInput: HTMLInputElement | undefined = undefined;
   let editorMode: "edit" | "replace" | "create" | null = null;
   let resumeDraft = false;
   let draftText = "";
   let draftName = "New deck";
-  let moreActions: HTMLDetailsElement;
   let running = false;
   let draftDirty = false;
   let closeError = "";
   let closeErrorDialog: HTMLDialogElement;
+  let appBar: HTMLElement | undefined = undefined;
+  let appBarHeight = 56;
+  let deckEditorRef: DeckEditor | undefined = undefined;
+  let legalNoticesRef: LegalNotices | undefined = undefined;
+
   const closeController = createCloseController({
     context: () => ({
       dirty: !!summary?.dirty || draftDirty || artworkApplying || localBusy,
@@ -86,32 +101,56 @@
       if (message) void tick().then(() => closeErrorDialog?.showModal());
     },
   });
-  let appBar: HTMLElement;
-  let appBarHeight = 0;
 
-  const filters: { value: Filter; label: string }[] = [
-    { value: "all", label: "All artwork" },
-    { value: "back", label: "Backs" },
-    { value: "attention", label: "Needs attention" },
-  ];
-  $: localImages = cards.filter(card => card.source === "LocalFile");
-  $: unapprovedImages = localImages.filter(card => !card.local_approved);
-  $: cardbacks = cards.filter((card) => card.cardback);
+  $: unapprovedImages = cards.filter(
+    (card) => card.source === "LocalFile" && !card.local_approved,
+  );
   $: filename = summary?.path.split(/[\\/]/).pop() || "Not saved yet";
-  $: attentionCount = cards.filter(needsAttention).length;
-  $: visibleCards = filterCards(cards, filter, query);
-  $: selectedCard = cards.find((card) => cardKey(card) === selectedKey) ?? null;
+  $: visibleCards = sortCards(filterCards(cards, filter, query), sort);
+  $: selectedIndex = selectedKey
+    ? visibleCards.findIndex((card) => cardKey(card) === selectedKey)
+    : -1;
+  $: selectedCard =
+    cards.find((card) => cardKey(card) === selectedKey) ?? null;
+  $: canPrevCard = selectedIndex > 0;
+  $: canNextCard =
+    selectedIndex >= 0 && selectedIndex < visibleCards.length - 1;
+  $: inspectorPosition =
+    selectedIndex >= 0 && visibleCards.length > 1
+      ? `${selectedIndex + 1} / ${visibleCards.length}`
+      : "";
 
   // Coalesce event bursts without conflating a front's placement with its back.
-  let pending: { driveId: string; change: Partial<Card>; face?: Face; source?: Card["source"]; sessionId?: number }[] = [];
+  let pending: {
+    driveId: string;
+    change: Partial<Card>;
+    face?: Face;
+    source?: Card["source"];
+    sessionId?: number;
+  }[] = [];
   let frame: number | null = null;
+
   function flush() {
     frame = null;
     for (const update of pending)
-      if (update.sessionId === summary?.session_id) cards = patchCards(cards, update.driveId, update.change, update.face, update.source);
+      if (update.sessionId === summary?.session_id)
+        cards = patchCards(
+          cards,
+          update.driveId,
+          update.change,
+          update.face,
+          update.source,
+        );
     pending = [];
   }
-  function patch(driveId: string, change: Partial<Card>, face?: Face, source?: Card["source"], sessionId = summary?.session_id) {
+
+  function patch(
+    driveId: string,
+    change: Partial<Card>,
+    face?: Face,
+    source?: Card["source"],
+    sessionId = summary?.session_id,
+  ) {
     pending.push({ driveId, change, face, source, sessionId });
     if (frame === null) frame = requestAnimationFrame(flush);
   }
@@ -120,14 +159,16 @@
     let disposed = false;
     const unlisteners: UnlistenFn[] = [];
     const toolbarSize = new ResizeObserver(() => {
-      appBarHeight = appBar.clientHeight;
+      if (appBar) appBarHeight = appBar.clientHeight;
     });
-    toolbarSize.observe(appBar);
+    if (appBar) toolbarSize.observe(appBar);
+
     async function register(subscription: Promise<UnlistenFn>) {
       const off = await subscription;
       if (disposed) off();
       else unlisteners.push(off);
     }
+
     async function connect() {
       try {
         await Promise.all([
@@ -137,20 +178,33 @@
             }),
           ),
           register(
-            listen<{ drive_id: string; source?: Card["source"]; ok: boolean; error?: string }>(
-              "download-progress",
-              ({ payload }) => {
-                downloadCompleted = Math.min(
-                  cards.length,
-                  downloadCompleted + cards.filter(card => card.drive_id === payload.drive_id && (card.source ?? "GoogleDrive") === (payload.source ?? "GoogleDrive")).length,
-                );
-                if (!payload.ok) downloadFailures += 1;
-                patch(payload.drive_id, {
+            listen<{
+              drive_id: string;
+              source?: Card["source"];
+              ok: boolean;
+              error?: string;
+            }>("download-progress", ({ payload }) => {
+              downloadCompleted = Math.min(
+                cards.length,
+                downloadCompleted +
+                  cards.filter(
+                    (card) =>
+                      card.drive_id === payload.drive_id &&
+                      (card.source ?? "GoogleDrive") ===
+                        (payload.source ?? "GoogleDrive"),
+                  ).length,
+              );
+              if (!payload.ok) downloadFailures += 1;
+              patch(
+                payload.drive_id,
+                {
                   status: payload.ok ? "downloaded" : "download-failed",
                   error: payload.ok ? undefined : payload.error,
-                }, undefined, payload.source);
-              },
-            ),
+                },
+                undefined,
+                payload.source,
+              );
+            }),
           ),
           register(
             listen<{ phase: string }>("phase", ({ payload }) => {
@@ -162,35 +216,53 @@
             }),
           ),
           register(
-            listen<{ drive_id: string; source?: Card["source"]; face: Face; status: Status }>(
-              "card-status",
-              ({ payload }) => {
-                patch(
-                  payload.drive_id,
-                  { status: payload.status },
-                  payload.face,
-                  payload.source,
-                );
-              },
-            ),
+            listen<{
+              drive_id: string;
+              source?: Card["source"];
+              face: Face;
+              status: Status;
+            }>("card-status", ({ payload }) => {
+              patch(
+                payload.drive_id,
+                { status: payload.status },
+                payload.face,
+                payload.source,
+              );
+            }),
           ),
           register(
-            listen<{ drive_id: string; session_id?: number; source?: Card["source"]; path?: string; error?: string }>(
-              "thumb-ready",
-              ({ payload }) => {
-                patch(payload.drive_id, {
+            listen<{
+              drive_id: string;
+              session_id?: number;
+              source?: Card["source"];
+              path?: string;
+              error?: string;
+            }>("thumb-ready", ({ payload }) => {
+              patch(
+                payload.drive_id,
+                {
                   thumb: payload.path
                     ? convertFileSrc(payload.path)
                     : undefined,
                   thumbStatus: payload.path ? "ready" : "failed",
                   thumbError: payload.error,
-                }, undefined, payload.source, payload.session_id);
-              },
-            ),
+                },
+                undefined,
+                payload.source,
+                payload.session_id,
+              );
+            }),
           ),
           register(
             getCurrentWebview().onDragDropEvent(({ payload }) => {
-              if (busy || editorMode || artworkCard || reviewLocal) return;
+              if (
+                busy ||
+                editorMode ||
+                artworkCard ||
+                reviewLocal ||
+                editingPrintSettings
+              )
+                return;
               if (payload.type === "enter" || payload.type === "over")
                 dragging = true;
               else dragging = false;
@@ -221,6 +293,7 @@
           orderError = `Could not connect to the desktop app: ${String(e)}`;
       }
     }
+
     void connect();
     return () => {
       disposed = true;
@@ -230,6 +303,15 @@
       if (frame !== null) cancelAnimationFrame(frame);
     };
   });
+
+  function setDensity(next: GridDensity) {
+    density = next;
+    try {
+      localStorage.setItem(densityStorageKey, next);
+    } catch {
+      /* Keep in memory for this session. */
+    }
+  }
 
   async function loadOrder(path: string) {
     if (busy || !connected) return;
@@ -265,12 +347,12 @@
       downloadFailures = 0;
       query = "";
       filter = "all";
+      sort = "slots";
       selectedKey = null;
       await tick();
       window.scrollTo({ top: 0 });
       if (!loaded.draft)
         invoke("thumbnails").catch(() => {
-          // A thumbnail failure does not prevent full image downloads or autofill.
           if (summary === loaded)
             previewError =
               "Card previews could not be loaded. You can still start autofill.";
@@ -329,7 +411,12 @@
           ? [{ name: "Text decklist", extensions: ["txt"] }]
           : summary
             ? [{ name: "Order or draft", extensions: ["xml", "mpcdeck"] }]
-            : [{ name: "Order, draft, or decklist", extensions: ["xml", "mpcdeck", "txt"] }],
+            : [
+                {
+                  name: "Order, draft, or decklist",
+                  extensions: ["xml", "mpcdeck", "txt"],
+                },
+              ],
       });
       busy = false;
       if (typeof path === "string") await openPath(path);
@@ -342,7 +429,14 @@
   }
 
   async function fill() {
-    if (busy || !summary || summary.draft || !connected || unapprovedImages.length) return;
+    if (
+      busy ||
+      !summary ||
+      summary.draft ||
+      !connected ||
+      unapprovedImages.length
+    )
+      return;
     busy = true;
     running = true;
     error = "";
@@ -374,12 +468,6 @@
       busy = false;
       running = false;
     }
-  }
-
-  function showAttention() {
-    query = "";
-    filter = "attention";
-    searchInput?.focus();
   }
 
   async function saveOrder(saveAs = false) {
@@ -423,7 +511,7 @@
     }
   }
 
-  async function browseSavedDecks() {
+  async function goHome() {
     if (busy) return;
     busy = true;
     try {
@@ -439,7 +527,6 @@
       frame = null;
       pending = [];
       summary = null;
-      homePage = "saved";
       cards = [];
       selectedKey = null;
       orderError = "";
@@ -452,13 +539,6 @@
     } finally {
       busy = false;
     }
-  }
-
-  async function showWelcome() {
-    homePage = "welcome";
-    orderError = "";
-    await tick();
-    window.scrollTo({ top: 0 });
   }
 
   async function loadDpi() {
@@ -485,7 +565,10 @@
       if (generation !== dpiGeneration) return;
       cards = cards.map((card) => ({
         ...card,
-        dpi: card.source === "LocalFile" ? null : cachedArtworkDpi(card.drive_id) ?? null,
+        dpi:
+          card.source === "LocalFile"
+            ? null
+            : (cachedArtworkDpi(card.drive_id) ?? null),
       }));
     } catch {
       if (generation !== dpiGeneration) return;
@@ -504,9 +587,15 @@
     const face = artworkCard?.face;
     applyEditedOrder(order, true);
     artworkCard = null;
-    // Reuse the gallery's cached image while the order thumbnails refresh.
     invoke<string>("artwork_thumbnail", { driveId: previewId })
-      .then((path) => patch(previewId, { thumb: convertFileSrc(path) }, undefined, "GoogleDrive"))
+      .then((path) =>
+        patch(
+          previewId,
+          { thumb: convertFileSrc(path) },
+          undefined,
+          "GoogleDrive",
+        ),
+      )
       .catch(() => {});
     await tick();
     document
@@ -523,7 +612,6 @@
     const sessionChanged = edited.session_id !== summary?.session_id;
     const thumbnails = new Map(
       cards
-        // A new approval may replace the bytes at an unchanged local path.
         .filter((card) => !sessionChanged || card.source !== "LocalFile")
         .map((card) => [cardKey(card), card.thumb]),
     );
@@ -546,6 +634,7 @@
       filter = "all";
     }
     editorMode = null;
+    editingPrintSettings = false;
     if (!edited.draft)
       invoke("thumbnails").catch(
         () =>
@@ -555,33 +644,58 @@
   }
 
   function previewFailed(card: Card) {
-    patch(card.drive_id, {
-      thumbStatus: "failed",
-      thumbError: "The preview could not be displayed.",
-    }, undefined, card.source ?? "GoogleDrive");
+    patch(
+      card.drive_id,
+      {
+        thumbStatus: "failed",
+        thumbError: "The preview could not be displayed.",
+      },
+      undefined,
+      card.source ?? "GoogleDrive",
+    );
   }
 
   async function retryPreview(card: Card) {
     if (card.source === "LocalFile") return;
     const order = summary;
-    patch(card.drive_id, {
-      thumb: undefined,
-      thumbStatus: "loading",
-      thumbError: undefined,
-    }, undefined, "GoogleDrive");
+    patch(
+      card.drive_id,
+      {
+        thumb: undefined,
+        thumbStatus: "loading",
+        thumbError: undefined,
+      },
+      undefined,
+      "GoogleDrive",
+    );
     try {
       const path = await invoke<string>("artwork_thumbnail", {
         driveId: card.drive_id,
       });
       if (summary === order)
-        patch(card.drive_id, {
-          thumb: convertFileSrc(path),
-          thumbStatus: "ready",
-        }, undefined, "GoogleDrive");
+        patch(
+          card.drive_id,
+          {
+            thumb: convertFileSrc(path),
+            thumbStatus: "ready",
+          },
+          undefined,
+          "GoogleDrive",
+        );
     } catch (e) {
       if (summary === order)
-        patch(card.drive_id, { thumbStatus: "failed", thumbError: String(e) }, undefined, "GoogleDrive");
+        patch(
+          card.drive_id,
+          { thumbStatus: "failed", thumbError: String(e) },
+          undefined,
+          "GoogleDrive",
+        );
     }
+  }
+
+  function stepSelectedCard(delta: number) {
+    const next = visibleCards[selectedIndex + delta];
+    if (next) selectedKey = cardKey(next);
   }
 </script>
 
@@ -594,7 +708,8 @@
       !summary.draft &&
       !editorMode &&
       !artworkCard &&
-      !selectedCard
+      !selectedCard &&
+      !editingPrintSettings
     ) {
       event.preventDefault();
       void saveOrder(event.shiftKey);
@@ -606,434 +721,299 @@
       !summary.draft &&
       !selectedCard &&
       !artworkCard &&
-      !editorMode
+      !editorMode &&
+      !editingPrintSettings
     ) {
       event.preventDefault();
       searchInput?.focus();
       searchInput?.scrollIntoView({ block: "center" });
     }
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      editorMode &&
+      !document.querySelector("dialog[open]") &&
+      !document.querySelector('[aria-expanded="true"]')
+    ) {
+      event.preventDefault();
+      void deckEditorRef?.requestClose();
+    }
   }}
 />
 
 <div class="app-shell" style:--app-bar-height={`${appBarHeight}px`}>
-  <header class="app-bar" class:has-order={!!summary} bind:this={appBar}>
-    <div class="brand">
-      <span class="brand-mark"><Icon size={20} /></span><span
-        >MPC <strong>Autofill</strong></span
-      >
-    </div>
-    {#if !summary}<span class="app-tagline"
-        >A little less work. A lot more cards.</span
-      >{/if}
-    {#if summary}<div class="file-actions">
-        <button
-          class="button secondary small"
-          disabled={busy}
-          on:click={browseSavedDecks}
-          ><Icon name="grid" size={16} />Saved decks</button
-        >{#if summary.draft}<button
-          class="button primary small"
-          disabled={busy}
-          on:click={() => {
-            resumeDraft = true;
-            editorMode = "create";
-          }}>Continue import</button
-        >{:else}<button
-          class="button secondary small"
-          disabled={busy}
-          on:click={() => (editorMode = "edit")}>Edit list</button
-        ><button
-          class="button secondary small"
-          on:click={() => saveOrder()}
-          disabled={busy || !connected}>Save</button
-        >{/if}
-        <details class="more-actions" bind:this={moreActions}>
-          <summary class="button secondary small">More</summary>
-          <div class="more-actions-menu">
-            {#if !summary.draft}
-            <button
-              class="button secondary small"
-              disabled={busy}
-              on:click={() => {
-                moreActions.open = false;
-                replaceWithDecklist();
-              }}>Replace deck</button
-            ><button
-              class="button secondary small"
-              disabled={busy || !connected}
-              on:click={() => {
-                moreActions.open = false;
-                void openOrder(true);
-              }}>Import replacement .txt</button
-            ><button
-              class="button secondary small"
-              on:click={() => {
-                moreActions.open = false;
-                void saveOrder(true);
-              }}
-              disabled={busy || !connected}>Save as…</button
-            >{/if}<button
-              class="button secondary small"
-              disabled={busy || !connected}
-              on:click={() => {
-                moreActions.open = false;
-                pasteDecklist();
-              }}>New deck</button
-            ><button
-              class="button secondary small"
-              on:click={() => {
-                moreActions.open = false;
-                void openOrder();
-              }}
-              disabled={busy || !connected}
-              ><Icon name="folder" size={16} />Open order</button
-            >
+  <AppHeader
+    bind:headerEl={appBar}
+    {summary}
+    {editorMode}
+    {busy}
+    {connected}
+    on:home={goHome}
+    on:editList={() => (editorMode = "edit")}
+    on:continueImport={() => {
+      resumeDraft = true;
+      editorMode = "create";
+    }}
+    on:save={(event) => saveOrder(event.detail)}
+    on:replaceDeck={() => replaceWithDecklist()}
+    on:importReplacement={() => openOrder(true)}
+    on:newDeck={pasteDecklist}
+    on:openOrder={() => openOrder()}
+    on:about={() => legalNoticesRef?.open()}
+  />
+
+  {#if editorMode}
+    <main class="studio-main">
+      <DeckEditor
+        bind:this={deckEditorRef}
+        mode={editorMode}
+        initialText={editorMode !== "edit" && !resumeDraft ? draftText : ""}
+        initialName={resumeDraft && summary ? summary.name : draftName}
+        initialDraft={editorMode === "create" && resumeDraft
+          ? (summary?.draft ?? null)
+          : null}
+        currentOrder={summary}
+        replacingUnsaved={summary?.dirty ?? false}
+        bind:dirty={draftDirty}
+        on:close={() => (editorMode = null)}
+        on:applied={(event) => applyEditedOrder(event.detail)}
+      />
+    </main>
+  {:else}
+    <main class="content-main">
+      {#if orderError}
+        <div class="notice-banner tone-danger" role="alert">
+          <Icon name="warning" size={18} />
+          <div class="notice-body">
+            <strong>{orderErrorTitle}</strong>
+            <p>{orderError}</p>
           </div>
-        </details>
-      </div>{/if}
-    <ThemePicker />
-  </header>
-
-  <main class:welcome-main={!summary}>
-    {#if orderError}
-      <div class="notice error-notice" role="alert">
-        <Icon name="warning" />
-        <div>
-          <strong>{orderErrorTitle}</strong>
-          <p>{orderError}</p>
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label="Dismiss order error"
+            on:click={() => (orderError = "")}
+          >
+            <Icon name="close" size={16} />
+          </button>
         </div>
-        <button
-          class="icon-button"
-          aria-label="Dismiss order error"
-          on:click={() => (orderError = "")}
-          ><Icon name="close" size={16} /></button
-        >
-      </div>
-    {/if}
+      {/if}
 
-    {#if libraryWarning}<p class="notice" role="status">
-        {libraryWarning}
-      </p>{/if}
-    {#if !summary}
-      {#if homePage === "saved"}
-        <SavedDecks
+      {#if libraryWarning}
+        <div class="notice-banner tone-warning" role="status">
+          <Icon name="warning" size={18} />
+          <div class="notice-body"><p>{libraryWarning}</p></div>
+        </div>
+      {/if}
+
+      {#if !summary}
+        <HomeHub
           disabled={busy || !connected}
+          {busy}
+          {dragging}
           on:select={(event) => loadOrder(event.detail)}
           on:open={(event) => openOrder(event.detail)}
           on:paste={pasteDecklist}
-          on:home={showWelcome}
+          on:about={() => legalNoticesRef?.open()}
+        />
+      {:else if summary.draft}
+        <DraftReview
+          {summary}
+          {busy}
+          {connected}
+          on:continueImport={() => {
+            resumeDraft = true;
+            editorMode = "create";
+          }}
+          on:savedDecks={goHome}
         />
       {:else}
-        <section class="welcome" aria-labelledby="welcome-title">
-          <div class="welcome-art" aria-hidden="true">
-            <span class="decor-card card-left"></span><span
-              class="decor-card card-right"
-            ></span><span class="decor-card card-center"
-              ><Icon size={46} /></span
-            >
-          </div>
-          <p class="eyebrow">YOUR NEXT DECK STARTS HERE</p>
-          <h1 id="welcome-title">
-            Great cards.<br /><span>Less clicking.</span>
-          </h1>
-          <p class="welcome-description">
-            Bring your decklist. We’ll prepare the images and<br
-              class="wide-only"
-            /> build your MakePlayingCards project for you.
-          </p>
-          <div class="drop-zone" class:dragging>
-            <span class="drop-icon"><Icon name="import" size={24} /></span>
-            <div>
-              <h2>
-                {dragging
-                  ? "Drop your file here"
-                  : "Drop a decklist or order here"}
-              </h2>
-              <p>Text decklist (.txt) or saved deck (.xml)</p>
-            </div>
-            <button
-              class="button secondary"
-              on:click={() => openOrder()}
-              disabled={busy || !connected}
-              >{busy ? "Opening…" : "Open deck…"}<Icon
-                name="arrow"
-                size={16}
-              /></button
-            >
-          </div>
-          <div class="welcome-import-actions">
-            <button
-              class="button primary"
-              disabled={busy || !connected}
-              on:click={() => openOrder(true)}
-              ><Icon name="import" size={17} />Import .txt decklist</button
-            >
-            <button
-              class="button secondary"
-              disabled={busy || !connected}
-              on:click={pasteDecklist}>Paste a decklist</button
-            >
-            <button
-              class="button secondary"
-              disabled={busy || !connected}
-              on:click={browseSavedDecks}
-              ><Icon name="grid" size={17} />Browse saved decks</button
-            >
-          </div>
-          <ol class="welcome-steps">
-            <li><span>01</span>Preview your cards</li>
-            <li><span>02</span>Start autofill</li>
-            <li><span>03</span>Review in Chrome</li>
-          </ol>
-        </section>
+        <OrderView
+          {summary}
+          {cards}
+          {filename}
+          {phase}
+          {busy}
+          {running}
+          {connected}
+          {error}
+          {previewError}
+          {dpiError}
+          {downloadCompleted}
+          {downloadFailures}
+          bind:query
+          bind:filter
+          bind:sort
+          {density}
+          bind:searchInput
+          on:startFill={fill}
+          on:editPrintSettings={() => (editingPrintSettings = true)}
+          on:reviewLocal={() => (reviewLocal = true)}
+          on:retryDpi={() => loadDpi()}
+          on:selectCard={(event) => (selectedKey = cardKey(event.detail))}
+          on:changeArtwork={(event) => changeArtwork(event.detail)}
+          on:retryPreview={(event) => retryPreview(event.detail)}
+          on:previewFailed={(event) => previewFailed(event.detail)}
+          on:densityChange={(event) => setDensity(event.detail)}
+          on:about={() => legalNoticesRef?.open()}
+        />
       {/if}
-    {:else}
-      {#if summary.draft}
-        <section class="draft-review" aria-labelledby="draft-title">
-          <p class="eyebrow">DECK NEEDS ATTENTION</p>
-          <h1 id="draft-title">{summary.name}</h1>
-          <p>
-            This deck is saved as XML. Continue importing to fix its issues;
-            autofill becomes available when the deck is complete.
-          </p>
-          {#if summary.draft_error}<div class="notice error-notice" role="alert">
-              <Icon name="warning" />
-              <p>{summary.draft_error}</p>
-            </div>{:else}<p class="notice" role="status">
-              This deck is ready to finish. Continue import to review it.
-            </p>{/if}
-          <div class="draft-actions">
-            <button
-              class="button primary"
-              disabled={busy || !connected}
-              on:click={() => {
-                resumeDraft = true;
-                editorMode = "create";
-              }}>Continue import</button
-            >
-            <button
-              class="button secondary"
-              disabled={busy}
-              on:click={browseSavedDecks}>Saved decks</button
-            >
-          </div>
-          <h2>Imported decklist</h2>
-          <pre class="draft-text">{summary.draft.text}</pre>
-        </section>
-      {:else}
-      <section class="order-overview" aria-labelledby="order-title">
-        <div class="order-heading">
-          <p class="eyebrow">YOUR ORDER</p>
-          <h1 id="order-title">{summary.name}</h1>
-          <div class="order-save-state">
-            <span
-              class="save-status"
-              class:unsaved={summary.dirty}
-              role="status">{summary.dirty ? "Unsaved changes" : "Saved"}</span
-            ><span
-              class="order-filename"
-              title={summary.path || "Save to choose an XML file"}
-              >{filename}</span
-            >
-          </div>
-          <div class="order-meta">
-            <span><Icon size={14} />{summary.quantity} cards</span><span
-              >{summary.stock}</span
-            ><span>{summary.foil ? "Foil finish" : "Non-foil"}</span><button
-              class="text-button"
-              disabled={busy}
-              on:click={() => (editorMode = "edit")}>Edit print settings</button
-            >
-          </div>
-        </div>
-        <div class="order-actions">
-          <div class="start-action">
-            <button
-              class="button primary"
-              on:click={fill}
-              disabled={busy || !connected || unapprovedImages.length > 0}
-              ><Icon name={running ? "clock" : "arrow"} size={17} />{running
-                ? "Autofill in progress"
-                : phase === "done"
-                  ? "Start new project"
-                  : error
-                    ? "Start over"
-                    : "Start autofill"}</button
-            ><span
-              >{phase === "done" || error
-                ? "Creates a new project in Chrome"
-                : "Opens MakePlayingCards in Chrome"}</span
-            >
-          </div>
-        </div>
-      </section>
-
-      {#if localImages.length}
-        <div class="notice" role="status">
-          <p>{unapprovedImages.length ? `${unapprovedImages.length} local artwork image(s) need your approval before autofill.` : "Local artwork approved for this session."}</p>
-          <button class="button secondary small" disabled={busy} on:click={() => (reviewLocal = true)}>Review local images</button>
-        </div>
-      {/if}
-      <ProgressPanel
-        {cards}
-        {phase}
-        busy={running}
-        {error}
-        {downloadCompleted}
-        {downloadFailures}
-        on:click={showAttention}
-      />
-      {#if error}<details class="notice error-details">
-          <summary>Technical error details</summary>
-          <p>{error}</p>
-        </details>{/if}
-      {#if previewError}<p class="notice">{previewError}</p>{/if}
-      {#if dpiError}<div class="notice" role="status">
-          <p>{dpiError}</p>
-          <button class="text-button" on:click={() => loadDpi()}
-            >Retry DPI</button
-          >
-        </div>{/if}
-
-      <section class="library" aria-labelledby="library-title">
-        <div class="library-heading">
-          <div>
-            <h2 id="library-title">Your cards</h2>
-            <p>{summary.quantity} cards · {cards.length} artwork images</p>
-          </div>
-          <label class="search-field"
-            ><Icon name="search" size={17} /><input
-              bind:this={searchInput}
-              bind:value={query}
-              type="search"
-              placeholder="Find a card…"
-              aria-label="Search cards by name"
-            /></label
-          >
-        </div>
-        <div class="library-controls">
-          <div class="filters" aria-label="Filter cards">
-            {#each filters as item}<button
-                class:active={filter === item.value}
-                aria-pressed={filter === item.value}
-                on:click={() => (filter = item.value)}
-                >{item.label}{#if item.value === "attention" && attentionCount}<span
-                    class="filter-count">{attentionCount}</span
-                  >{/if}</button
-              >{/each}
-          </div>
-          <span class="result-count" aria-live="polite"
-            >{visibleCards.length} image{visibleCards.length === 1 ? "" : "s"}</span
-          >
-        </div>
-        {#if visibleCards.length}
-          <div class="card-grid">
-            {#each visibleCards as card (cardKey(card))}<CardTile
-                {card}
-                disabled={busy || !connected}
-                on:click={() => (selectedKey = cardKey(card))}
-                on:changeArtwork={(event) => changeArtwork(event.detail)}
-                on:retry={(event) => retryPreview(event.detail)}
-                on:previewFailed={(event) => previewFailed(event.detail)}
-              />{/each}
-          </div>
-        {:else}
-          <div class="no-results">
-            <Icon
-              name={filter === "attention" && !query ? "check" : "search"}
-              size={28}
-            />
-            <h3>
-              {filter === "attention" && !query
-                ? "Nothing needs attention"
-                : "No matching cards"}
-            </h3>
-            <p>
-              {filter === "attention" && !query
-                ? "Images with download or placement issues will appear here."
-                : "Try a different name or show all cards."}
-            </p>
-            <button
-              class="button secondary small"
-              on:click={() => {
-                query = "";
-                filter = "all";
-              }}>Show all cards</button
-            >
-          </div>
-        {/if}
-      </section>
-      <footer class="library-footer">
-        <Icon size={14} /><span
-          >{summary.quantity} cards · {cards.length} artwork images</span
-        ><span>Made for your next deck.</span>
-      </footer>
-      {/if}
-    {/if}
-  </main>
-  <LegalNotices />
+    </main>
+  {/if}
 </div>
 
-{#if dragging && summary}<div class="drop-overlay" role="status">
-    <Icon name="import" size={40} />
+{#if dragging && summary && !editorMode}
+  <div class="drop-overlay" role="status">
+    <span class="drop-overlay-icon"><Icon name="import" size={34} /></span>
     <h2>Drop a .txt decklist or .xml deck</h2>
-    <p>{summary.draft
+    <p>
+      {summary.draft
         ? "Text lists start a new deck; saved drafts can be resumed."
-        : "Text lists replace the open deck and can reuse its artwork; saved drafts can be resumed."}</p>
-  </div>{/if}
+        : "Text lists replace the open deck and can reuse its artwork; saved drafts can be resumed."}
+    </p>
+  </div>
+{/if}
+
 <CardPreview
   card={selectedCard}
   editable
   disabled={busy || !connected}
+  canPrev={canPrevCard}
+  canNext={canNextCard}
+  positionLabel={inspectorPosition}
   on:close={() => (selectedKey = null)}
+  on:prev={() => stepSelectedCard(-1)}
+  on:next={() => stepSelectedCard(1)}
   on:changeArtwork={(event) => changeArtwork(event.detail)}
   on:retry={(event) => retryPreview(event.detail)}
   on:previewFailed={(event) => previewFailed(event.detail)}
 />
-{#if artworkCard}<ChangeArtwork
+
+{#if artworkCard}
+  <ChangeArtwork
     card={artworkCard}
     bind:applying={artworkApplying}
     on:close={() => (artworkCard = null)}
     on:applied={(event) =>
       applyArtworkChange(event.detail.order, event.detail.previewId)}
-  />{/if}
-{#if editorMode}<DeckEditor
-    mode={editorMode}
-    initialText={editorMode !== "edit" && !resumeDraft ? draftText : ""}
-    initialName={resumeDraft && summary ? summary.name : draftName}
-    initialDraft={editorMode === "create" && resumeDraft ? summary?.draft ?? null : null}
-    currentOrder={summary}
-    replacingUnsaved={summary?.dirty ?? false}
-    bind:dirty={draftDirty}
-    on:close={() => (editorMode = null)}
-    on:applied={(event) => applyEditedOrder(event.detail)}
-  />{/if}
-{#if reviewLocal}<LocalImages {cards} on:close={() => (reviewLocal = false)}
-  on:applied={(event) => applyEditedOrder(event.detail, true)} on:busy={(event) => { localBusy = event.detail; busy = event.detail; }} />{/if}
-{#if closeError}<dialog
+  />
+{/if}
+
+{#if editingPrintSettings && summary && !summary.draft}
+  <PrintSettingsDialog
+    {summary}
+    on:close={() => (editingPrintSettings = false)}
+    on:applied={(event) => applyEditedOrder(event.detail, true)}
+  />
+{/if}
+
+{#if reviewLocal}
+  <LocalImages
+    {cards}
+    on:close={() => (reviewLocal = false)}
+    on:applied={(event) => applyEditedOrder(event.detail, true)}
+    on:busy={(event) => {
+      localBusy = event.detail;
+      busy = event.detail;
+    }}
+  />
+{/if}
+
+<LegalNotices bind:this={legalNoticesRef} />
+
+{#if closeError}
+  <dialog
     bind:this={closeErrorDialog}
-    class="editor-dialog close-error-dialog"
+    class="studio-dialog close-error-dialog"
     aria-labelledby="close-error-title"
     on:cancel={() => (closeError = "")}
   >
-    <header class="editor-header">
+    <header class="dialog-header">
       <h2 id="close-error-title">The app could not close</h2>
     </header>
-    <div class="editor-body"><p role="alert">{closeError}</p></div>
-    <footer class="editor-footer">
+    <div class="dialog-body">
+      <p role="alert">{closeError}</p>
+    </div>
+    <footer class="dialog-footer">
       <button
-        class="button secondary"
+        type="button"
+        class="btn btn-secondary"
         on:click={() => {
           closeErrorDialog.close();
           closeError = "";
         }}>Keep editing</button
       >
       <button
-        class="button primary"
+        type="button"
+        class="btn btn-primary"
         on:click={() => {
           closeErrorDialog.close();
           void closeController.request();
         }}>Retry close</button
       >
     </footer>
-  </dialog>{/if}
+  </dialog>
+{/if}
+
+<style>
+  .app-shell {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .content-main {
+    width: 100%;
+    max-width: var(--shell-max-width);
+    margin: 0 auto;
+    padding: 0 var(--gutter-x);
+    flex: 1;
+  }
+
+  .studio-main {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .drop-overlay {
+    position: fixed;
+    inset: 14px;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    background: var(--panel);
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-dialog);
+    pointer-events: none;
+  }
+
+  .drop-overlay-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: var(--radius-lg);
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+  }
+
+  .drop-overlay h2 {
+    font-size: var(--text-xl);
+    color: var(--accent);
+  }
+
+  .drop-overlay p {
+    color: var(--muted);
+    max-width: 420px;
+  }
+
+  .close-error-dialog {
+    width: min(460px, calc(100vw - 32px));
+  }
+</style>
