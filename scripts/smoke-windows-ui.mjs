@@ -70,7 +70,7 @@ await scenario('saved deck native close', async page => {
   await page.evaluate(path => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
     event: 'tauri://drag-drop', payload: { paths: [path], position: { x: 0, y: 0 } },
   }), orderPath);
-  await expect(page.getByText('Native fixture', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Native fixture', exact: true })).toBeVisible();
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 });
 await scenario('empty untouched import native close', async page => {
