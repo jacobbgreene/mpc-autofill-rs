@@ -14,8 +14,12 @@
   export let driveId: string;
   export let label: string;
   export let retry = 0;
+  export let trimBleed = false;
 
-  const dispatch = createEventDispatcher<{ error: string; loaded: void }>();
+  const dispatch = createEventDispatcher<{
+    error: string;
+    loaded: { naturalWidth: number; naturalHeight: number };
+  }>();
   let container: HTMLSpanElement;
   let visible = false;
   let src = "";
@@ -63,10 +67,15 @@
       <img
         {src}
         alt={label}
+        class:card-bleed-img={trimBleed}
         decoding="async"
-        on:load={() => {
+        on:load={(event) => {
           loading = false;
-          dispatch("loaded");
+          const img = event.currentTarget as HTMLImageElement;
+          dispatch("loaded", {
+            naturalWidth: img.naturalWidth,
+            naturalHeight: img.naturalHeight,
+          });
         }}
         on:error={() =>
           fail(
@@ -84,12 +93,14 @@
 
 <style>
   .artwork-preview-image {
+    position: relative;
     display: block;
     width: 100%;
     height: 100%;
+    overflow: hidden;
   }
 
-  .artwork-preview-image > img {
+  .artwork-preview-image > img:not(.card-bleed-img) {
     display: block;
     width: 100%;
     height: 100%;

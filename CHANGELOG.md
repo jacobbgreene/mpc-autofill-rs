@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1
+
+- Upgraded the **Card inspector** (`CardPreview`) to display true-to-print
+  63×88 mm cards by trimming MPC's 1/8" print bleed (`816×1110` → `744×1038`),
+  adding proportional 3 mm die-cut rounded corners and theme-aware card rim
+  shadows, and removing the top/bottom gray letterbox bars.
+- Added an anchored **Printed card / Full bleed** view toggle in the card
+  inspector with a dimmed bleed mask, dashed cut-line (`63×88 mm`), and inner
+  safe-area guide, plus a quiet sidebar note when an approved local image does
+  not match MPC's bleed proportions.
+- Applied consistent bleed-trimmed card framing across the deck browser grid,
+  artwork gallery, deck editor, header common cardback, and saved deck covers
+  (display-only; downloaded and uploaded print files remain untouched).
+
 ## 0.2.0
 
 - Redesigned the desktop interface around a modular design system

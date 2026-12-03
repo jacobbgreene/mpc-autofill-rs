@@ -199,6 +199,7 @@
                 <ArtworkThumbnail
                   driveId={deck.preview_id}
                   label={`${deck.name} artwork`}
+                  trimBleed
                 />
               {:else}
                 <span class="deck-cover-fallback">
@@ -417,19 +418,22 @@
   .deck-cover {
     position: relative;
     width: 72px;
-    aspect-ratio: 5 / 7;
+    aspect-ratio: var(--card-trim-ratio);
     flex-shrink: 0;
-    border-radius: 7px;
+    border-radius: var(--card-corner-radius);
     overflow: hidden;
     background: var(--surface);
-    border: 1px solid var(--border);
+    box-shadow: 0 0 0 1px var(--card-edge-ring);
     display: grid;
     place-items: center;
     color: var(--accent);
   }
 
   .deck-cover.has-stack {
-    box-shadow: 3px 3px 0 -1px var(--bg), 3px 3px 0 0 var(--border-strong);
+    box-shadow:
+      0 0 0 1px var(--card-edge-ring),
+      3px 3px 0 -1px var(--bg),
+      3px 3px 0 0 var(--border-strong);
   }
 
   .deck-cover :global(.artwork-placeholder > span) {

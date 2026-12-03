@@ -35,9 +35,14 @@ async function launch(page) {
         return id;
       },
       unregisterCallback: (key) => callbacks.delete(key),
-      convertFileSrc: (path) => window.__test.labelThumbnailSources
-        ? `${png}#${encodeURIComponent(path)}`
-        : png,
+      convertFileSrc: (path) => {
+        if (window.__test.thumbnailUrlByPath?.[path]) {
+          return window.__test.thumbnailUrlByPath[path];
+        }
+        return window.__test.labelThumbnailSources
+          ? `${png}#${encodeURIComponent(path)}`
+          : png;
+      },
       invoke: async (command, args = {}) => {
         window.__test.calls.push({ command, args });
         if (command === "plugin:event|listen") {
@@ -1741,8 +1746,188 @@ test("artwork gallery supports candidate quick zoom without closing the gallery"
     .click();
   const zoom = page.getByRole("dialog", { name: "Island art 0", exact: true });
   await expect(zoom).toBeVisible();
+  await expect(
+    zoom.getByRole("button", { name: "Printed card", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await zoom.getByRole("button", { name: "Full bleed", exact: true }).click();
+  await expect(zoom.locator(".bleed-guides .trim-guide")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(zoom).toHaveCount(0);
   await expect(gallery).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("card inspector trims MPC bleed without gray bars and toggles anchored Full bleed guides", async ({
+  page,
+}) => {
+  const errors = await launch(page);
+  const bleedSvg =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="816" height="1110"><rect width="816" height="1110" fill="#101218"/><rect x="36" y="36" width="744" height="1038" fill="#355d54"/></svg>',
+    );
+  await page.evaluate((svgUrl) => {
+    window.__test.thumbnailUrlByPath = { "test.jpg": svgUrl };
+  }, bleedSvg);
+  await openSavedDeck(page);
+  await page.locator(".card-tile").first().click();
+  const inspector = page.getByRole("dialog");
+  await expect(inspector).toBeVisible();
+
+  const printedBtn = inspector.getByRole("button", {
+    name: "Printed card",
+    exact: true,
+  });
+  const bleedBtn = inspector.getByRole("button", {
+    name: "Full bleed",
+    exact: true,
+  });
+  await expect(printedBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(bleedBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(inspector.locator(".bleed-guides")).toHaveCount(0);
+
+  const artBoxTrimmed = await inspector.locator(".preview-art").boundingBox();
+  const imgBoxTrimmed = await inspector.locator(".preview-art img").boundingBox();
+  expect(artBoxTrimmed).not.toBeNull();
+  expect(imgBoxTrimmed).not.toBeNull();
+  // Visible card viewport matches 744/1038 (63x88 mm) with zero letterboxing.
+  expect(
+    Math.abs(artBoxTrimmed.width / artBoxTrimmed.height - 744 / 1038),
+  ).toBeLessThan(0.01);
+  expect(
+    Math.abs(imgBoxTrimmed.width / imgBoxTrimmed.height - 816 / 1110),
+  ).toBeLessThan(0.01);
+  // Image extends symmetrically past all 4 sides of the trimmed card viewport.
+  expect(imgBoxTrimmed.x).toBeLessThan(artBoxTrimmed.x - 4);
+  expect(imgBoxTrimmed.y).toBeLessThan(artBoxTrimmed.y - 4);
+  expect(imgBoxTrimmed.x + imgBoxTrimmed.width).toBeGreaterThan(
+    artBoxTrimmed.x + artBoxTrimmed.width + 4,
+  );
+  expect(imgBoxTrimmed.y + imgBoxTrimmed.height).toBeGreaterThan(
+    artBoxTrimmed.y + artBoxTrimmed.height + 4,
+  );
+
+  // Switch to Full bleed: guides appear and artwork stays pixel-anchored.
+  await bleedBtn.click();
+  await expect(bleedBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector.locator(".bleed-guides .trim-guide")).toBeVisible();
+  await expect(inspector.locator(".bleed-guides .safe-guide")).toBeVisible();
+
+  const artBoxBleed = await inspector.locator(".preview-art").boundingBox();
+  const imgBoxBleed = await inspector.locator(".preview-art img").boundingBox();
+  expect(
+    Math.abs(artBoxBleed.width / artBoxBleed.height - 816 / 1110),
+  ).toBeLessThan(0.01);
+  expect(Math.abs(imgBoxBleed.x - imgBoxTrimmed.x)).toBeLessThan(1.5);
+  expect(Math.abs(imgBoxBleed.y - imgBoxTrimmed.y)).toBeLessThan(1.5);
+  expect(Math.abs(imgBoxBleed.width - imgBoxTrimmed.width)).toBeLessThan(1.5);
+  expect(Math.abs(imgBoxBleed.height - imgBoxTrimmed.height)).toBeLessThan(1.5);
+
+  // Stage navigation arrow does not overlap the full-bleed card frame.
+  const nextBtnBox = await inspector.locator(".stage-next").boundingBox();
+  expect(nextBtnBox.x).toBeGreaterThanOrEqual(
+    artBoxBleed.x + artBoxBleed.width - 1,
+  );
+
+  // Closing and reopening resets cleanly to Printed card.
+  await page.keyboard.press("Escape");
+  await expect(inspector).toHaveCount(0);
+  await page.locator(".card-tile").first().click();
+  await expect(printedBtn).toHaveAttribute("aria-pressed", "true");
+  expect(errors).toEqual([]);
+});
+
+test("card inspector stays proportioned in compact viewports and warns only on non-bleed local images", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 720, height: 560 });
+  const errors = await launch(page);
+  const trimmedLocalSvg =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="745" height="1040"><rect width="745" height="1040" fill="#2d4c68"/></svg>',
+    );
+  const bleedRemoteSvg =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="816" height="1110"><rect width="816" height="1110" fill="#181a20"/></svg>',
+    );
+  await page.evaluate(
+    ({ localUrl, remoteUrl }) => {
+      window.__test.path = "C:/fixtures/local-aspect.xml";
+      window.__test.manualThumbnails = true;
+      window.__test.thumbnailUrlByPath = {
+        "local-trimmed.jpg": localUrl,
+        "remote-bleed.jpg": remoteUrl,
+      };
+      window.__test.order = {
+        name: "local-aspect",
+        quantity: 2,
+        stock: "S30",
+        foil: false,
+        path: window.__test.path,
+        dirty: false,
+        session_id: 1,
+        cards: [
+          {
+            face: "front",
+            drive_id: "art/no-bleed.png",
+            name: "Local trimmed.png",
+            slots: [0],
+            cardback: false,
+            source: "LocalFile",
+            local_approved: true,
+          },
+          {
+            face: "front",
+            drive_id: "remote-bleed",
+            name: "Remote bleed.png",
+            slots: [1],
+            cardback: false,
+            source: "GoogleDrive",
+          },
+        ],
+      };
+    },
+    { localUrl: trimmedLocalSvg, remoteUrl: bleedRemoteSvg },
+  );
+  await selectTheme(page, "dark");
+  await page.getByRole("button", { name: /^Open (order|deck…)$/ }).click();
+  await page.evaluate(async () => {
+    await window.__test.emit("thumb-ready", {
+      drive_id: "art/no-bleed.png",
+      source: "LocalFile",
+      session_id: 1,
+      path: "local-trimmed.jpg",
+    });
+    await window.__test.emit("thumb-ready", {
+      drive_id: "remote-bleed",
+      source: "GoogleDrive",
+      session_id: 1,
+      path: "remote-bleed.jpg",
+    });
+  });
+
+  await page.getByRole("button", { name: /Preview Local trimmed.png/ }).click();
+  const inspector = page.getByRole("dialog");
+  await expect(inspector.locator(".aspect-notice")).toContainText(
+    "without MPC bleed",
+  );
+  const artBox = await inspector.locator(".preview-art").boundingBox();
+  expect(
+    Math.abs(artBox.width / artBox.height - 744 / 1038),
+  ).toBeLessThan(0.015);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    ),
+  ).toBe(false);
+
+  // Stepping to the standard Google Drive card clears the local non-bleed notice.
+  await page.keyboard.press("ArrowRight");
+  await expect(
+    inspector.getByRole("heading", { name: "Remote bleed" }),
+  ).toBeVisible();
+  await expect(inspector.locator(".aspect-notice")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

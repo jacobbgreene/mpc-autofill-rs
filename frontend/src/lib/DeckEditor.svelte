@@ -761,6 +761,7 @@
                         driveId={commonBack.art.drive_id}
                         label={commonBack.art.label}
                         retry={backPreviewRetry}
+                        trimBleed
                         on:error={() => (backPreviewFailed = true)}
                         on:loaded={() => (backPreviewFailed = false)}
                       />
@@ -1298,10 +1299,11 @@
     display: block;
     width: 100%;
     padding: 0;
-    aspect-ratio: 5 / 7;
-    border: 1px solid var(--accent);
-    border-radius: var(--radius-sm);
+    aspect-ratio: var(--card-trim-ratio);
+    border: 0;
+    border-radius: var(--card-corner-radius);
     background: var(--surface);
+    box-shadow: 0 0 0 1px var(--accent);
     overflow: hidden;
     cursor: pointer;
   }

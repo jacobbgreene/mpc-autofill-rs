@@ -316,6 +316,7 @@
                 <ArtworkThumbnail
                   driveId={favorite.art.drive_id}
                   label={favorite.art.label}
+                  trimBleed
                 />
               </span>
               <span class="favorite-meta">
@@ -368,6 +369,7 @@
                   driveId={art.drive_id}
                   label={art.label}
                   retry={previewRetry}
+                  trimBleed
                   on:error={() =>
                     (failedPreviews = new Set([...failedPreviews, art.drive_id]))}
                 />
@@ -650,8 +652,8 @@
 
   .favorite-thumb {
     width: 34px;
-    aspect-ratio: 5 / 7;
-    border-radius: 4px;
+    aspect-ratio: var(--card-trim-ratio);
+    border-radius: var(--card-corner-radius);
     overflow: hidden;
     background: var(--surface);
     flex-shrink: 0;
@@ -747,7 +749,8 @@
     position: relative;
     display: block;
     width: 100%;
-    aspect-ratio: 5 / 7;
+    aspect-ratio: var(--card-trim-ratio);
+    overflow: hidden;
     background: var(--surface);
   }
 

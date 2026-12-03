@@ -88,7 +88,12 @@
           on:click={() => commonBack && dispatch("previewBack", commonBack)}
         >
           {#if commonBack.thumb && commonBack.thumbStatus !== "failed"}
-            <img src={commonBack.thumb} alt="" decoding="async" />
+            <img
+              class="card-bleed-img"
+              src={commonBack.thumb}
+              alt=""
+              decoding="async"
+            />
           {:else}
             <Icon name="cards" size={16} />
           {/if}
@@ -244,24 +249,19 @@
   }
 
   .pinned-back-thumb {
+    position: relative;
     width: 34px;
-    aspect-ratio: 5 / 7;
+    aspect-ratio: var(--card-trim-ratio);
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 5px;
+    border: 0;
+    border-radius: var(--card-corner-radius);
     overflow: hidden;
     background: var(--surface);
+    box-shadow: 0 0 0 1px var(--card-edge-ring);
     color: var(--accent);
     display: grid;
     place-items: center;
     flex-shrink: 0;
-  }
-
-  .pinned-back-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
 
   .pinned-back-info {

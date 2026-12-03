@@ -4,7 +4,9 @@
   import ArtworkThumbnail from "./ArtworkThumbnail.svelte";
   import type { Artwork } from "./artwork";
   import { dpiLabel } from "./artwork";
+  import { classifyImageAspect, localAspectNotice } from "./cardFrame";
   import {
+    cardKey,
     displayName,
     dpiQuality,
     needsAttention,
@@ -32,16 +34,62 @@
   let dialog: HTMLDialogElement;
   let broken = false;
   let retry = 0;
+  let viewMode: "trimmed" | "bleed" = "trimmed";
+  let imageLoaded = false;
+  let imageDimensions: { width: number; height: number } | null = null;
+  let lastTargetKey = "";
 
-  $: if (card?.thumb) broken = false;
-  $: if (artwork?.drive_id) {
+  $: targetKey = artwork
+    ? `art:${artwork.drive_id}`
+    : card
+      ? `card:${cardKey(card)}:${card.thumb ?? ""}`
+      : "";
+
+  $: if (targetKey !== lastTargetKey) {
+    lastTargetKey = targetKey;
     broken = false;
+    imageLoaded = false;
+    imageDimensions = null;
     retry = 0;
+    if (!targetKey) {
+      viewMode = "trimmed";
+    }
   }
+
   $: if (dialog && (card || artwork) && !dialog.open) dialog.showModal();
   $: if (dialog && !card && !artwork && dialog.open) dialog.close();
   $: activeDpi = artwork ? artwork.dpi : card?.dpi;
   $: quality = dpiQuality(activeDpi);
+  $: hasImage = artwork
+    ? !broken
+    : !!(card?.thumb && card.thumbStatus !== "failed" && !broken);
+  $: showBleedMode = viewMode === "bleed" && imageLoaded && hasImage;
+  $: aspectKind = imageDimensions
+    ? classifyImageAspect(imageDimensions.width, imageDimensions.height)
+    : null;
+  $: aspectNotice = card ? localAspectNotice(card.source, aspectKind) : "";
+
+  function trackImageLoad(node: HTMLImageElement) {
+    const report = () => {
+      if (node.naturalWidth > 0 && node.naturalHeight > 0) {
+        broken = false;
+        imageLoaded = true;
+        imageDimensions = {
+          width: node.naturalWidth,
+          height: node.naturalHeight,
+        };
+      }
+    };
+    if (node.complete && node.naturalWidth > 0) {
+      report();
+    }
+    node.addEventListener("load", report);
+    return {
+      destroy() {
+        node.removeEventListener("load", report);
+      },
+    };
+  }
 
   function onWindowKeydown(event: KeyboardEvent) {
     if (!dialog?.open) return;
@@ -72,7 +120,7 @@
   on:close={() => dispatch("close")}
 >
   {#if card || artwork}
-    <div class="inspector-stage">
+    <div class="inspector-stage" class:has-nav={canPrev || canNext}>
       {#if canPrev}
         <button
           type="button"
@@ -85,38 +133,123 @@
         </button>
       {/if}
 
-      <div class="preview-art">
-        {#if artwork}
-          {#key artwork.drive_id}
-            <ArtworkThumbnail
-              driveId={artwork.drive_id}
-              label={artwork.label}
-              {retry}
-              on:error={() => {
-                broken = true;
-                if (card) dispatch("previewFailed", card);
-              }}
-              on:loaded={() => (broken = false)}
-            />
-          {/key}
-        {:else if card?.thumb && card.thumbStatus !== "failed" && !broken}
-          <img
-            src={card.thumb}
-            alt={card.name}
-            on:error={() => (broken = true)}
-          />
-        {:else}
-          <div class="art-placeholder">
-            <Icon name={card?.source === "LocalFile" && !card.local_approved ? "shield" : "image"} size={36} />
-            <span>
-              {card?.source === "LocalFile"
-                ? card.local_approved
-                  ? "Couldn’t open this local image. Check it in Review local images."
-                  : "Allow this image in Review local images to see its artwork."
-                : card?.thumbStatus === "failed" || broken
-                  ? "Couldn’t load card artwork. Use Retry preview to try again."
-                  : "Loading card artwork…"}
-            </span>
+      <div class="stage-main">
+        <div
+          class="preview-slot"
+          class:is-bleed={showBleedMode}
+          class:is-loaded={imageLoaded && hasImage}
+        >
+          <div class="preview-art">
+            {#if artwork}
+              {#key artwork.drive_id}
+                <ArtworkThumbnail
+                  driveId={artwork.drive_id}
+                  label={artwork.label}
+                  {retry}
+                  trimBleed={!showBleedMode}
+                  on:error={() => {
+                    broken = true;
+                    imageLoaded = false;
+                    imageDimensions = null;
+                    if (card) dispatch("previewFailed", card);
+                  }}
+                  on:loaded={(event) => {
+                    broken = false;
+                    imageLoaded = true;
+                    imageDimensions = {
+                      width: event.detail.naturalWidth,
+                      height: event.detail.naturalHeight,
+                    };
+                  }}
+                />
+              {/key}
+            {:else if card?.thumb && card.thumbStatus !== "failed" && !broken}
+              {#key targetKey}
+                <img
+                  src={card.thumb}
+                  alt={card.name}
+                  class:card-bleed-img={!showBleedMode}
+                  class:bleed-full-img={showBleedMode}
+                  use:trackImageLoad
+                  on:error={() => {
+                    broken = true;
+                    imageLoaded = false;
+                    imageDimensions = null;
+                  }}
+                />
+              {/key}
+            {:else}
+              <div class="art-placeholder">
+                <Icon
+                  name={card?.source === "LocalFile" && !card.local_approved
+                    ? "shield"
+                    : "image"}
+                  size={36}
+                />
+                <span>
+                  {card?.source === "LocalFile"
+                    ? card.local_approved
+                      ? "Couldn’t open this local image. Check it in Review local images."
+                      : "Allow this image in Review local images to see its artwork."
+                    : card?.thumbStatus === "failed" || broken
+                      ? "Couldn’t load card artwork. Use Retry preview to try again."
+                      : "Loading card artwork…"}
+                </span>
+              </div>
+            {/if}
+          </div>
+
+          {#if showBleedMode}
+            <div class="bleed-guides" aria-hidden="true">
+              <div class="trim-guide"></div>
+              <div class="safe-guide"></div>
+            </div>
+          {/if}
+        </div>
+
+        {#if hasImage}
+          <div class="stage-controls">
+            <div
+              class="segmented preview-mode-toggle"
+              role="group"
+              aria-label="Card preview framing"
+            >
+              <button
+                type="button"
+                class:active={viewMode === "trimmed"}
+                aria-pressed={viewMode === "trimmed"}
+                disabled={!imageLoaded}
+                on:click={() => (viewMode = "trimmed")}
+              >
+                Printed card
+              </button>
+              <button
+                type="button"
+                class:active={viewMode === "bleed"}
+                aria-pressed={viewMode === "bleed"}
+                disabled={!imageLoaded}
+                on:click={() => (viewMode = "bleed")}
+              >
+                Full bleed
+              </button>
+            </div>
+
+            <div class="stage-caption">
+              {#if showBleedMode}
+                <span class="bleed-legend">
+                  <span class="legend-item">
+                    <span class="legend-swatch swatch-trim" aria-hidden="true"></span>
+                    Cut line (63×88 mm)
+                  </span>
+                  <span class="legend-item">
+                    <span class="legend-swatch swatch-safe" aria-hidden="true"></span>
+                    Safe area
+                  </span>
+                </span>
+              {:else}
+                <span class="preview-caption">63 × 88 mm printed preview</span>
+              {/if}
+            </div>
           </div>
         {/if}
       </div>
@@ -249,6 +382,13 @@
           </p>
         </details>
 
+        {#if aspectNotice}
+          <p class="aspect-notice" role="status">
+            <Icon name="info" size={14} />
+            <span>{aspectNotice}</span>
+          </p>
+        {/if}
+
         {#if card.error}
           <details class="error-details" open>
             <summary>Error details</summary>
@@ -290,43 +430,197 @@
 
 <style>
   .inspector-dialog {
-    width: min(860px, calc(100vw - 32px));
+    width: min(880px, calc(100vw - 32px));
     max-height: calc(100dvh - 32px);
     overflow: hidden;
   }
 
   .inspector-dialog[open] {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 1fr);
+    grid-template-columns: minmax(0, 1.18fr) minmax(260px, 1fr);
   }
 
   .inspector-stage {
     position: relative;
-    display: grid;
-    place-items: center;
-    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 24px 16px;
     background: var(--bg-inset);
     border-right: 1px solid var(--border);
     min-height: 0;
+    min-width: 0;
+  }
+
+  .inspector-stage.has-nav {
+    padding-inline: 54px;
+  }
+
+  .stage-main {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .preview-slot {
+    position: relative;
+    width: min(100%, 364px, calc((100dvh - 178px) * 816 / 1110));
+    aspect-ratio: var(--card-bleed-ratio);
   }
 
   .preview-art {
-    width: 100%;
-    max-width: 360px;
-    aspect-ratio: 5 / 7;
-    max-height: calc(100dvh - 96px);
-    border-radius: var(--radius-md);
+    position: absolute;
+    inset: var(--card-trim-inset-y) var(--card-trim-inset-x);
+    border-radius: var(--card-corner-radius);
     overflow: hidden;
     background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-md);
+    box-shadow:
+      0 0 0 1px var(--card-edge-ring),
+      var(--card-preview-shadow);
   }
 
-  .preview-art img {
+  .preview-slot.is-loaded .preview-art {
+    background: transparent;
+  }
+
+  .preview-slot.is-loaded .preview-art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--card-edge-highlight);
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .preview-slot.is-bleed .preview-art {
+    inset: 0;
+    border-radius: 3px;
+  }
+
+  .preview-art .bleed-full-img {
+    display: block;
     width: 100%;
     height: 100%;
-    object-fit: contain;
-    display: block;
+    object-fit: cover;
+  }
+
+  .bleed-guides {
+    position: absolute;
+    inset: 0;
+    border-radius: 3px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 3;
+    animation: guide-fade var(--duration-fast) var(--ease-out);
+  }
+
+  .trim-guide {
+    position: absolute;
+    inset: var(--card-trim-inset-y) var(--card-trim-inset-x);
+    border-radius: var(--card-corner-radius);
+    box-shadow:
+      0 0 0 999px rgba(10, 12, 20, 0.42),
+      0 0 0 1px rgba(10, 12, 20, 0.72);
+    border: 1.5px dashed rgba(255, 255, 255, 0.92);
+  }
+
+  .safe-guide {
+    position: absolute;
+    inset: var(--card-safe-inset-y) var(--card-safe-inset-x);
+    border-radius: 3.2% / 2.3%;
+    border: 1px dashed rgba(120, 210, 255, 0.72);
+    box-shadow: 0 0 0 1px rgba(10, 12, 20, 0.35);
+  }
+
+  @keyframes guide-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .stage-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .preview-mode-toggle {
+    padding: 2px;
+    border-radius: 8px;
+  }
+
+  .preview-mode-toggle button {
+    min-height: 24px;
+    padding: 0 10px;
+    font-size: var(--text-xs);
+  }
+
+  .stage-caption {
+    min-height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--text-xs);
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .bleed-legend {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 12px;
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .legend-swatch {
+    width: 12px;
+    height: 0;
+    border-top-width: 1.5px;
+    border-top-style: dashed;
+  }
+
+  .swatch-trim {
+    border-top-color: var(--text);
+  }
+
+  .swatch-safe {
+    border-top-color: #3ea6e8;
+  }
+
+  .aspect-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 9px 11px;
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-sm);
+    background: var(--warning-soft);
+    color: var(--warning);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+  }
+
+  .aspect-notice :global(svg) {
+    margin-top: 1px;
+    flex-shrink: 0;
   }
 
   .stage-nav {
@@ -474,13 +768,15 @@
       grid-template-columns: 1fr;
     }
     .inspector-stage {
-      padding: 16px;
+      padding: 14px 16px 12px;
       border-right: 0;
       border-bottom: 1px solid var(--border);
     }
-    .preview-art {
-      max-height: 44dvh;
-      width: auto;
+    .inspector-stage.has-nav {
+      padding-inline: 50px;
+    }
+    .preview-slot {
+      width: min(100%, 290px, calc(42dvh * 816 / 1110));
     }
   }
 </style>

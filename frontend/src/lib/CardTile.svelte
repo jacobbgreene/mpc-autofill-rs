@@ -44,9 +44,13 @@
     on:click
     aria-label={`Preview ${card.name}, ${card.face}, ${statusLabels[card.status]}`}
   >
-    <span class="card-art">
+    <span
+      class="card-art"
+      class:has-image={!!(card.thumb && card.thumbStatus !== "failed" && !broken)}
+    >
       {#if card.thumb && card.thumbStatus !== "failed" && !broken}
         <img
+          class="card-bleed-img"
           src={card.thumb}
           alt=""
           loading="lazy"
@@ -190,35 +194,42 @@
     display: block;
     position: relative;
     width: 100%;
-    aspect-ratio: 5 / 7;
-    border-radius: var(--radius-md);
+    aspect-ratio: var(--card-trim-ratio);
+    border-radius: var(--card-corner-radius);
     overflow: hidden;
     background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-xs);
+    box-shadow:
+      0 0 0 1px var(--card-edge-ring),
+      var(--shadow-xs);
     transition:
       transform var(--duration-fast) var(--ease-out),
-      border-color var(--duration-fast) var(--ease-out),
       box-shadow var(--duration-fast) var(--ease-out);
   }
 
-  .card-art > img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+  .card-art.has-image {
+    background: transparent;
+  }
+
+  .card-art.has-image::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--card-edge-highlight);
+    pointer-events: none;
+    z-index: 1;
   }
 
   .card-tile:hover .card-art,
   .card-tile:focus-visible .card-art {
     transform: translateY(-2px);
-    border-color: var(--accent);
-    box-shadow: var(--shadow-sm);
+    box-shadow:
+      0 0 0 1.5px var(--accent),
+      var(--shadow-sm);
   }
 
   .needs-attention .card-art {
-    border-color: var(--fail);
-    box-shadow: 0 0 0 1px var(--fail);
+    box-shadow: 0 0 0 2px var(--fail);
   }
 
   .role-badge,

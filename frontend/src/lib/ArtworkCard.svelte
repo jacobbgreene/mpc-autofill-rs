@@ -114,6 +114,7 @@
             driveId={selected.art.drive_id}
             label={selected.art.label}
             retry={previewRetry}
+            trimBleed
             on:error={() => (previewFailed = true)}
             on:loaded={() => (previewFailed = false)}
           />
@@ -367,10 +368,11 @@
     display: block;
     width: 100%;
     padding: 0;
-    aspect-ratio: 5 / 7;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    aspect-ratio: var(--card-trim-ratio);
+    border: 0;
+    border-radius: var(--card-corner-radius);
     background: var(--surface);
+    box-shadow: 0 0 0 1px var(--card-edge-ring);
     overflow: hidden;
     cursor: zoom-in;
   }

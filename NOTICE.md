@@ -48,6 +48,9 @@ Copyright (C) 2026 jacobbgreene and contributors, for the Rust/Tauri modificatio
 - 2026-12-01: redesigned the desktop interface with a modular design system,
   unified Home Hub, full-view Decklist Studio, inline Print Settings dialog,
   upgraded Card Inspector and Artwork Gallery, and visual theme swatch picker.
+- 2026-12-02: upgraded card previews across the Card Inspector and card grids
+  to display bleed-trimmed 63×88 mm physical card silhouettes with an anchored
+  Full bleed cut-line and safe-area guide view.
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License version 3 as published by the Free
